@@ -18,6 +18,9 @@ for each stage, and checks photos of the finished leather with a **defect model*
  Inspection server (vision/service.py, :8770)  ── PatchCore defect model, used by the Inspection page
 ```
 
+**Guides:** [User guide](docs/USER_GUIDE.md) (using the app) · [Troubleshooting](docs/TROUBLESHOOTING.md) ·
+[Components and wiring](docs/COMPONENTS.md)
+
 **Contents:** [Quick start](#quick-start-run-everything-again) ·
 [First-time setup](#first-time-setup) · [Connecting to the controller](#connecting-the-app-to-the-controller) ·
 [Inspection model](#inspection-defect-model) · [Android APK](#android-apk) · [Troubleshooting](#troubleshooting) ·
@@ -232,6 +235,8 @@ Install it on a connected phone with `cd android && ./gradlew installDebug`. On 
 
 ## Troubleshooting
 
+The most common fixes are below. The full guide is [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
+
 | Symptom | Fix |
 |---|---|
 | App says Disconnected | Is the bridge running and showing `connected`? Is Server IP `localhost`, port `8765`, with Demo Mode **off** and saved? |
@@ -281,6 +286,7 @@ Demo Mode runs stay on the device and never reach a controller.
 | [tools/usb_bridge.py](tools/usb_bridge.py) | Serves the controller's API on localhost over USB or Bluetooth, and relays the sensor board |
 | [vision/](vision/) | Defect model: training, evaluation, inspection server |
 | [android/](android/) | Capacitor Android wrapper |
+| [docs/](docs/) | User guide, troubleshooting, components and wiring |
 | [backend/](backend/) | Legacy Raspberry Pi / FastAPI server (see below) |
 
 **Stack:** Next.js 16 (static export), React 19, Tailwind v4, shadcn/Radix, Capacitor · ESP32 Arduino
