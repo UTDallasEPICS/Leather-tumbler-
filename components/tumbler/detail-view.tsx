@@ -6,6 +6,7 @@ import { phPct, tempPct, type TumblerInfo } from "@/lib/tumblers"
 import { BackLink, CtaButton, PageTitle, SectionTitle, StatusDot } from "@/components/tumbler/parts"
 import { ChartCard, RpmGauge, Sparkline, Tube } from "@/components/tumbler/charts"
 import { useDrumControl } from "@/components/tumbler/drum-control"
+import { MotorControls } from "@/components/tumbler/motor-controls"
 import { NewRunButton, RunCard } from "@/components/run/run-entry"
 
 export function DetailView({ t }: { t: TumblerInfo }) {
@@ -72,6 +73,8 @@ export function DetailView({ t }: { t: TumblerInfo }) {
           color="var(--primary)"
         />
       </div>
+
+      <MotorControls t={t} className="mt-4" />
 
       {t.isReal && (
         <button

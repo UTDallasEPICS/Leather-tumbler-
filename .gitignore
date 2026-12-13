@@ -21,3 +21,6 @@ __pycache__/
 *.pyc
 *.db-shm
 *.db-wal
+
+# bridge Python env (tools/usb_bridge.py)
+.venv-bridge/

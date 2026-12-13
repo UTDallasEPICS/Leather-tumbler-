@@ -1,215 +1,316 @@
-# UTDallas EPICS DAVA Leather Tumbler Project
+# DAVA Leather Tumbler (UT Dallas EPICS)
 
-Controller for a Leather Tumbler rig. An ESP32 reads a DS18B20 temperature probe and an ADS1115-fed pH sensor, drives the motor (Shelly relay, GPIO relay or PWM H-bridge), and exposes a REST + WebSocket API. The Next.js app, installed as the Android APK on a phone or tablet, talks to it over Wi-Fi. (The original Raspberry Pi + FastAPI backend is kept in `backend/` as a legacy dev server; see below.)
-
-#**Our Goal**
-
-The client will be able to view various data metric recorded from the tumbler while in operation. The current implementation inclues a 1 wire Digital Temperature sensor and a analog Ph sensor, this set of sensors covers the crucial needs of the client where this data can indicate whether the leather may get damaged or glaring issues in the leather curing process.
-
-#**Functional Requirements**
-
-Firstly the homepage presents the user with a direct control button to the tumbler, and it also shows a Ph gauge as well as a Temperature wheel. The app will react with sounds and alarms according to configs in the settings page. The analytics page for Ph and temperature repectively have graphs and visual showing records being produced live. This helps the client realize sudden spikes that may occure in the proccess. The settings page is fuly configureation oriented with fields to input the ip of the Pi and the shelly (this will only acutally work properly on the apk compiled version).
-
-#Third Party Integrations
-
-There is code written for for using Firebase cloud messaging for the login method, thats it everything else local.
-
-## ESP32 controller (current)
+An app and controller for a leather-tanning drum. An **ESP32** turns the drum motor and serves a REST +
+WebSocket API. A second **ESP32 sensor board** measures temperature and pH. The **Next.js app** (in a
+browser, or installed as an Android APK) runs recipes step by step, drives the drum, records readings
+for each stage, and checks photos of the finished leather with a **defect model**.
 
 ```
-Phone (Android app, bundled UI)
-   │  http://<controller>:8765/api/*     REST
-   │  ws://<controller>:8765/ws          broadcast WebSocket
+ App (browser on a laptop, or the Android APK)
+   │  http://<controller>:8765/api/*   REST
+   │  ws://<controller>:8765/ws        live state + readings
    ▼
-ESP32 firmware (firmware/)
-   ├── DS18B20      (1-Wire, GPIO4)
-   ├── ADS1115 pH   (I2C, SDA 21 / SCL 22, addr 0x48)
-   ├── Motor drive  (Shelly Pro 2 over Wi-Fi | GPIO relay | PWM H-bridge, chosen in setup)
-   └── Flash        (settings, cycles, recovery phone, run history; readings kept in RAM)
+ DAVA-Tumbler ESP32 (firmware/)  ── motor driver (Cytron MD20A: PWM GPIO18, DIR GPIO25)
+   ▲  reached over Wi-Fi hotspot, USB cable, or Bluetooth (through tools/usb_bridge.py)
+   │
+ DAVA-Sensors ESP32  ── temperature + pH, relayed to the tumbler by the bridge
+ 
+ Inspection server (vision/service.py, :8770)  ── PatchCore defect model, used by the Inspection page
 ```
 
-It serves the **same API on the same port** as the old backend, so the app needs no changes beyond
-pointing **Connection → Server IP** at the controller. Build, flash, wiring and first-boot setup are in
-[firmware/README.md](firmware/README.md). Two network modes: join an existing Wi-Fi, or run as the
-hotspot itself (address `10.3.141.1`, the same subnet the old RaspAP setup used, so the Shelly at
-`10.3.141.50` keeps working).
+**Guides:** [User guide](docs/USER_GUIDE.md) (using the app) · [Troubleshooting](docs/TROUBLESHOOTING.md) ·
+[Components and wiring](docs/COMPONENTS.md)
 
-The ESP32 does not host the web app. Use the Android APK (`npm run build && npx cap sync android`,
-then `./gradlew installDebug` in `android/`), which already contains the UI.
+**Contents:** [Quick start](#quick-start-run-everything-again) ·
+[First-time setup](#first-time-setup) · [Connecting to the controller](#connecting-the-app-to-the-controller) ·
+[Inspection model](#inspection-defect-model) · [Android APK](#android-apk) · [Troubleshooting](#troubleshooting) ·
+[How runs work](#how-runs-work) · [Repo map](#repo-map) · [Legacy Raspberry Pi backend](#legacy-raspberry-pi-backend)
 
-## Runs
+---
 
-A run is one batch of hides taken through the recipe, step by step. Real runs are kept on the
-controller (the ESP32, or the Python backend in development), so every phone and computer pointed at
-it shares the same runs, history and suggestions, and the one-run-per-tumbler rule holds across
-devices. The controller also adds up the drum's temperature and pH for each stage while the drum turns,
-whether or not an app is open.
+## Quick start (run everything again)
 
-Each device keeps a copy, so the app opens straight away and keeps working when the controller can't be
-reached. Changes made offline are sent when it's back; if another device changed the same run in the
-meantime, both sets of changes are kept. If two devices start a run on the same tumbler while offline,
-the first to reach the controller wins and the other is kept in the history as overridden, with a
-note on screen. The line under a run says where it stands:
+Already set up once? Power on both ESP32 boards, then open **three terminals** at the repo root.
 
-| Line | Meaning |
-|---|---|
-| Saved on the tumbler | up to date |
-| Offline · changes will sync | changes made here are waiting for the controller |
-| Updated on another device | someone else just changed it |
-| Saved on this device only | the controller's firmware predates shared runs: flash the current firmware and the app moves the runs over by itself |
+**Terminal 1: bridge to the controller over Bluetooth** (Linux)
 
-Demo Mode runs (and the made-up history behind its suggestions) stay on the device and never reach a
-controller. The API both servers implement is described at the top of [lib/runs-api.ts](lib/runs-api.ts).
-
-## Leather inspection (defect model)
-
-The **Inspection** page checks photos of the leather with a defect model. It shows how often the model is
-right, which defects people confirm, and which run readings (stage temperature, pH, drum speed) went with
-more defective hides. The model runs on a laptop or mini PC on the same Wi-Fi (`vision/service.py`, port
-8770), not on the ESP32; set its address under **Connection → Inspection server**. Demo Mode shows real
-model output on public test photos without the server.
-
-Training, the server, current results and how to retrain on our own photos are in
-[vision/README.md](vision/README.md).
-
-## Legacy architecture: Raspberry Pi backend (`backend/`)
-
-```
-Phone browser
-   │  http://<pi>:8080            (static PWA, systemd: sensorhub-pwa)
-   ▼
-Next.js static bundle (out/)
-   │  http://<pi>:8765/api/*      REST
-   │  ws://<pi>:8765/ws           broadcast WebSocket
-   ▼
-FastAPI / uvicorn (systemd: sensorhub)
-   ├── DS18B20      (1-Wire, GPIO4 default)
-   ├── ADS1115 pH   (I2C bus 1, addr 0x48)
-   ├── Shelly Pro 2 (HTTP RPC, optional — mock if blank)
-   ├── SQLite       (backend/sensorhub.db)
-   ├── Twilio       (SMS OTP for Forgot PIN, optional)
-   └── Firebase     (FCM push, used in dev / Capacitor APK)
+```bash
+.venv-bridge/bin/python tools/usb_bridge.py --bt 70:4B:CA:26:82:12 --sensors 70:4B:CA:26:EC:EE
 ```
 
-REST routes are under `/api/*` (`/system/state`, `/system/start`, `/system/stop`, `/system/reset-cycles`, `/system/clear-logs`, `/system/relay-status`, `/readings/history`, `/recovery/phone`, `/auth/otp/request`, `/auth/otp/verify`). The WebSocket at `/ws` is broadcast-only — the server pushes `system_state` and live sensor frames; client messages are ignored.
+Wait for `connected to controller over bluetooth` and `sensors: connected to DAVA-Sensors`.
+Using the USB cable instead? Run `.venv-bridge/bin/python tools/usb_bridge.py` with no arguments; it finds the port by itself.
 
-## First-time Pi setup
+**Terminal 2: the app**
 
-Clone the repo to `~/Downloads/Leather-tumbler-` (the path matters — `setup.sh` resolves the PWA directory as `${SCRIPT_DIR}/../out`). Then:
-
-```
-cd ~/Downloads/Leather-tumbler-/backend
-bash setup.sh
+```bash
+npm run dev
 ```
 
-The script is **idempotent** — it stops, disables, and removes any prior `sensorhub`/`sensorhub-pwa` units before doing anything else, so re-running is always safe. It will:
+Open <http://localhost:3000>. The default PIN is `0000`.
 
-1. `apt update && apt upgrade`, install `python3 python3-pip python3-venv curl i2c-tools python3-smbus`.
-2. Ask for the DS18B20 GPIO (default 4) and write `dtoverlay=w1-gpio,gpiopin=N` plus `dtparam=i2c_arm=on` into `/boot/firmware/config.txt`. Adds you to the `i2c` group.
-3. Ask for the Shelly Pro 2 IP — leave blank for mock relay mode. (currently ip is static to 10.3.141.50 via RaspAp
-4. Ask for the backend port (default `8765`).
-5. Write `backend/config.json`, create `backend/venv`, install `backend/requirements.txt`.
-6. Probe hardware: DS18B20 (reads a temperature), ADS1115 at `0x48`, Shelly RPC.
-7. Optionally create the PWA static service (`python3 -m http.server 8080 --directory ../out`). **Say y here** if you want phones to open the app.
-8. Optionally install `cloudflared` and print remote-tunnel commands. (Purely demo purposes only, will cause issues with internal data routing so UI wont work sometimes)
+**Terminal 3 (optional): the inspection model**
 
-Reboot if 1-Wire didn't pick up the sensor on the probe step (`sudo reboot`).
-
-One big thing to remember due to RaspAp the network is configured in a way where the Pi will only recieve internet via ethernet, this is because wlan0 is reserved for the local hotpost netowrk Tumbler-Iot. So if you need internet to install packages or anything use a ethernet cable to some device that tethers internet via RJ45. Any issues in the setup.sh that include the python venv env is ok if the script runs with an already built venv env predisposed to the script in the folder.
-
-After setup:
-
-```
-sudo systemctl status sensorhub sensorhub-pwa
-journalctl -u sensorhub -f
+```bash
+cd vision && .venv/bin/python service.py
 ```
 
-## Build and deploy the PWA from your laptop
+**In the app, first time only:** go to **Connection** and set **Server IP** to `localhost` and port to `8765`.
+Turn **Demo Mode off**, then **Save Settings**.
+For the model, set **Inspection server** to `localhost`, port `8770`.
 
-Before you try this i recomend development of anything backend related to be tested on the Pi it makes things very easy (this is very obvious though).
-Also make sure you Node.js, if you the run the command it'll show a curl script in the terminal just put that in.
+Check that it's alive:
 
-```
-pnpm install
-pnpm build                              # writes out/ at the repo root
-rsync -avz --delete out/ tumbler@<pi-ip>:~/Downloads/Leather-tumbler-/out/
-```
-
-`sensorhub-pwa` serves `out/` directly with no caching, so no service restart is needed for a frontend-only change. For backend changes, rsync the changed files under `backend/` and `sudo systemctl restart sensorhub`.
-
-## Local development
-
-```
-pnpm dev
+```bash
+curl http://localhost:8765/api/system/state    # {"active":false,"cycles":0,"speed":70,...}
+curl http://localhost:8765/api/system/info     # firmware, free heap, sensor drivers
 ```
 
-Opens `http://localhost:3000`. `next-pwa` is disabled in dev mode (per [next.config.js](next.config.js)), so no service-worker caching to fight while iterating. Either run the backend locally (`cd backend && python main.py --mock`) or open Settings and point Server IP at your Pi's address.
+---
 
-## Settings, IP, and PIN
+## First-time setup
 
-The Server IP **defaults to whatever hostname the page was loaded from** (see [lib/settings.ts](lib/settings.ts)). When the PWA is served from `http://192.168.4.71:8080`, the default Server IP is `192.168.4.71` — you do not type anything. One thing to clarify the relay fallback only works if the app is ran via a compiled apk as although the PWA is served and recommneded, inorder for the feature to work the app must be individual from the raspberry pi. 
+Tested on Fedora Linux. macOS and Windows work for the app, firmware and model. The Bluetooth bridge
+(`--bt`) uses Linux Bluetooth sockets, so use the USB cable or the Wi-Fi hotspot on other systems.
 
-Caveat: any value you Save in Settings is written to `localStorage` under the key `sensorhub-settings` and overrides the auto-detected default. If a phone ever saved `localhost`, it stays `localhost` even after the Pi's IP changes. Two ways to clear:
+### 1. Prerequisites
 
-- Phone browser → site settings for `<pi-ip>:8080` → **Clear & reset** (this also unregisters the service worker — best option after a frontend redeploy).
-- Or open Settings, type the right IP, **Save**.
+| Tool | Why | Check |
+|---|---|---|
+| Node.js 20+ and npm | the app | `node -v` |
+| Python 3.12 | bridge, inspection server | `python3.12 --version` |
+| Git | | `git --version` |
+| Android Studio / SDK (optional) | building the APK | |
 
-Other defaults:
-- **Demo Mode** is on by default so the app boots cleanly on first launch with no backend. Toggle it off and Save to use real data.
-- **PIN** is `1234` (see [lib/pin-auth.ts](lib/pin-auth.ts)). Change it under Account.
+### 2. Get the code and install the app
 
-## External services and credentials
+```bash
+git clone -b main-v3 https://github.com/UTDallasEPICS/Leather-tumbler-.git
+cd Leather-tumbler-
+npm install
+```
 
-- **Twilio (SMS OTP)** — set under a `twilio` key in `backend/config.json`. Without it, the Forgot-PIN flow falls back to a "mock" delivery that returns the OTP in the response body and shows it in the UI as `Test OTP: 123456`.
-- **Firebase Admin (FCM push)** — used by [app/api/send-fcm/route.ts](app/api/send-fcm/route.ts). Reads `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` from env. The static-export build does not host this route at runtime — it's only live in `pnpm dev` or on a Node host. Push notifications also work natively in the Capacitor APK without this endpoint.
-- **Shelly Pro 2** — local HTTP RPC, no credentials. Set the IP in `setup.sh` or leave blank for mock.
-- **Cloudflare Tunnel** — optional, for remote access. `setup.sh` offers to install `cloudflared` and prints tunnel commands like `cloudflared tunnel --url http://localhost:8080 --no-autoupdate`.
+### 3. Python environment for the bridge
 
-## Common issues
+```bash
+python3 -m venv .venv-bridge
+.venv-bridge/bin/pip install "fastapi>=0.110" "uvicorn[standard]>=0.29" pyserial
+```
+
+### 4. Flash the tumbler controller (once per board)
+
+Install PlatformIO into its own environment:
+
+```bash
+python3 -m venv ~/.platformio-venv
+~/.platformio-venv/bin/pip install platformio esptool
+```
+
+Create the per-board defaults file. It is git-ignored, so passwords never reach GitHub:
+
+```bash
+cp firmware/include/secrets.example.h firmware/include/secrets.h
+```
+
+Edit `firmware/include/secrets.h`. For the bench rig (MD20A motor driver, Bluetooth only), uncomment:
+
+```c
+#define DEFAULT_DRIVE "pwmdir"
+#define DEFAULT_MD_PWM_PIN 18
+#define DEFAULT_MD_DIR_PIN 25
+#define DEFAULT_SPEED 70
+#define DEFAULT_BLUETOOTH true
+#define DEFAULT_BT_NAME "DAVA-Tumbler"
+#define DEFAULT_BT_ONLY true      // Bluetooth Classic and Wi-Fi don't both fit in the ESP32's RAM
+```
+
+Want the Wi-Fi hotspot instead? Leave the three Bluetooth lines commented, and set `DEFAULT_HOTSPOT`,
+`DEFAULT_AP_SSID` and `DEFAULT_AP_PASS`.
+
+Plug the tumbler ESP32 in over USB. **Check it's the right board first**, because the sensor board looks the same:
+
+```bash
+~/.platformio-venv/bin/esptool read-mac              # the tumbler is 70:4b:ca:26:82:10
+```
+
+Flash it:
+
+```bash
+cd firmware
+~/.platformio-venv/bin/pio run -t upload --upload-port /dev/ttyUSB0
+~/.platformio-venv/bin/pio device monitor            # optional: serial log at 115200 baud (Ctrl+C to quit)
+cd ..
+```
+
+If upload fails with "Failed to connect", hold the **BOOT** button while it says `Connecting...`.
+If you can't open `/dev/ttyUSB0`, run `sudo usermod -aG dialout $USER`, then log out and back in.
+Wiring, pins and the first-boot setup portal are in [firmware/README.md](firmware/README.md).
+
+### 5. Pair the boards over Bluetooth (Linux, once)
+
+```bash
+bluetoothctl power on
+bluetoothctl --timeout 20 scan on        # wait until DAVA-Tumbler and DAVA-Sensors appear
+bluetoothctl pair 70:4B:CA:26:82:12      # DAVA-Tumbler
+bluetoothctl trust 70:4B:CA:26:82:12
+bluetoothctl pair 70:4B:CA:26:EC:EE      # DAVA-Sensors
+bluetoothctl trust 70:4B:CA:26:EC:EE
+```
+
+Your boards' addresses may differ. Use the ones `scan on` prints, in the pair commands and in the bridge command.
+Pair only, and don't press "Connect" in the desktop Bluetooth settings: the bridge opens the link itself.
+After reflashing or erasing a board, run `bluetoothctl remove <addr>` and pair it again.
+
+Then follow the [Quick start](#quick-start-run-everything-again).
+
+---
+
+## Connecting the app to the controller
+
+Pick one way. The app only ever needs a **Server IP** and a port.
+
+| Link | Command | App Server IP |
+|---|---|---|
+| **Bluetooth** (bench rig, Linux) | `.venv-bridge/bin/python tools/usb_bridge.py --bt <tumbler-addr> --sensors <sensors-addr>` | `localhost` |
+| **USB cable** | `.venv-bridge/bin/python tools/usb_bridge.py` | `localhost` |
+| **ESP32 hotspot** | join the board's Wi-Fi (e.g. `Tumbler-Iot`) | `10.3.141.1` |
+| **Existing Wi-Fi** | set `DEFAULT_WIFI_SSID/PASS` in `secrets.h` | the IP the serial log prints |
+
+The bridge (`tools/usb_bridge.py`) serves the controller's own API at `http://localhost:8765`. It
+forwards each request down the cable or Bluetooth link, and the ESP32 replays it on its own web server
+(`firmware/src/net/SerialBridge.h`). It reconnects by itself if the board resets. With `--sensors` it also
+reads the DAVA-Sensors board and pushes temperature and pH to the tumbler (`POST /api/sensors/push`).
+Readings count as stale after 5 s.
+
+To stop the bridge, press `Ctrl+C` in its terminal.
+
+---
+
+## Inspection (defect model)
+
+The **Inspection** page checks photos of the leather with a PatchCore anomaly model. It shows how
+accurate the model is and which defects people confirm, and links them to each run's temperature and pH.
+The model runs on a laptop (`vision/service.py`, port 8770), not on the ESP32.
+
+**If the server isn't running**, the page still works: it shows sample results (real model output on
+public MVTec leather photos) with an "Inspection server offline" banner. It switches to the live model by
+itself within 15 s of the server starting.
+
+### Set up and train (once per machine, about 10 min on a fast CPU)
+
+```bash
+cd vision
+uv venv --python 3.12 .venv                   # or: python3.12 -m venv .venv
+uv pip install --python .venv -r requirements-train.txt
+```
+
+Download the **MVTec AD leather** set from <https://www.mvtec.com/company/research/datasets/mvtec-ad/downloads>
+and extract it so you have `vision/datasets/MVTecAD/leather/{train,test,ground_truth}`. Then:
+
+```bash
+.venv/bin/python train.py mvtec --root datasets/MVTecAD --out models/mvtec-leather
+.venv/bin/python evaluate.py models/mvtec-leather
+.venv/bin/python service.py                   # http://0.0.0.0:8770
+```
+
+The trained model (about 250 MB) is git-ignored. Copy `vision/models/mvtec-leather/` from a teammate's machine to skip training.
+Only running the server (no training)? `pip install -r requirements.txt` is enough, with no PyTorch.
+More detail, including retraining on our own photos: [vision/README.md](vision/README.md).
+
+---
+
+## Android APK
+
+```bash
+npm run build
+npx cap sync android
+cd android && ANDROID_HOME=~/Android/Sdk ./gradlew assembleDebug && cd ..
+# APK: android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+Install it on a connected phone with `cd android && ./gradlew installDebug`. On the phone, set
+**Server IP** to the controller's address. Use `10.3.141.1` on the hotspot, since `localhost` only works on the laptop running the bridge.
+
+---
+
+## Troubleshooting
+
+The most common fixes are below. The full guide is [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
 | Symptom | Fix |
 |---|---|
-| Settings shows "Disconnected" but Pi is reachable | Settings is showing `localhost` from old localStorage. Clear site data on the phone, or type the Pi IP and Save. |
-| PWA shows old UI after a redeploy | Service worker is serving cached chunks. Clear site data, or in DevTools → Application → Service workers → Unregister, then hard reload. |
-| Sensor "Not found" after setup | Reboot the Pi. The 1-Wire kernel module loads at boot. |
-| `/ws` returns HTTP 500, `journalctl` shows `TypeError: get_broadcaster() missing 1 required positional argument: 'request'` | [backend/deps.py](backend/deps.py) must use `HTTPConnection` (parent of both `Request` and `WebSocket`), not bare `Request`. WebSocket scopes don't carry a `Request`. |
-| `crypto.randomUUID is not a function` in browser console | `crypto.randomUUID` only exists in secure contexts (HTTPS or `localhost`). The code falls back to `genId()` in [lib/dashboard-context.tsx](lib/dashboard-context.tsx) — make sure you're on the latest build. |
-| Two backends fighting on port 8765 / dashboard shows stale data after re-clone | Re-run `bash setup.sh` (it wipes prior units). Or manually: `sudo systemctl stop sensorhub sensorhub-pwa && sudo rm /etc/systemd/system/sensorhub*.service && sudo systemctl daemon-reload`. |
-| Backend won't start after a fresh `git pull` | New Python deps. `cd backend && source venv/bin/activate && pip install -r requirements.txt`, then `sudo systemctl restart sensorhub`. |
-| `pnpm build` fails with `Service account object must contain a string "project_id" property` | [app/api/send-fcm/route.ts](app/api/send-fcm/route.ts) regressed to top-level `admin.initializeApp()`. Move it back into a function called from inside the POST handler so it runs at request time, not at build time. | The network Tumbler-Iot won't turn on so run "sudo systemctl restart hostapd@wlan0" without quotes, this restart the system level service that I put in to start the local network on boot|
+| App says Disconnected | Is the bridge running and showing `connected`? Is Server IP `localhost`, port `8765`, with Demo Mode **off** and saved? |
+| Bridge: `Host is down` / keeps retrying | Board is off, out of range, or still booting. Power-cycle it; the bridge reconnects by itself. |
+| Bridge: Bluetooth connect fails after a reflash | `bluetoothctl remove <addr>`, then pair and trust again. |
+| Saving a run fails (400 / 504) over Bluetooth | Update `tools/usb_bridge.py`: the ESP32's Bluetooth receive buffer is 512 bytes, so the bridge must send in 256-byte chunks (fixed in this version). |
+| Very large requests (over ~3 KB) get 502 | Known limit of the on-board replay while Bluetooth uses most of the RAM. Normal runs are about 1 KB. |
+| Temperature/pH not updating | Readings are only recorded while the drum is running. Check the bridge shows `sensors: connected`. |
+| Inspection shows "server offline" | Start `vision/.venv/bin/python service.py`, and set Inspection server to `localhost:8770`. |
+| USB port moved (`ttyUSB0` → `ttyUSB1`) | The bridge finds the port itself. For flashing, check with `ls /dev/ttyUSB*`. |
+| Flashed the wrong board | Always run `esptool read-mac` first. The tumbler and sensor boards look identical. |
+| Old UI after rebuilding | Clear site data (the service worker caches the bundle), or hard reload. |
+| Forgot the app PIN | Default is `0000`. Reset it under Account, or clear the site's local storage. |
 
-## Useful one-liners
+---
 
-Backend alive:
-```
-curl http://<pi>:8765/api/system/state           # {"active":false,"cycles":0}
-```
+## How runs work
 
-Static server alive:
-```
-curl -I http://<pi>:8080/                         # HTTP/1.0 200 OK
-```
+A run is one batch of hides taken through the recipe step by step. The drum follows each step's timer
+(`lib/recipe-drive.ts`). Runs live on the controller, so every phone and laptop pointed at it shares the
+same runs and history, and only one run per tumbler can be active. The controller also adds up
+temperature and pH for each stage while the drum turns.
 
-Real WebSocket handshake (any machine with node):
-```
-node --eval "const h=require('http'),c=require('crypto');const r=h.request({host:'<pi>',port:8765,path:'/ws',method:'GET',headers:{Connection:'Upgrade',Upgrade:'websocket','Sec-WebSocket-Key':c.randomBytes(16).toString('base64'),'Sec-WebSocket-Version':'13'}});r.on('upgrade',(_,s)=>{s.once('data',d=>{console.log(String(d).slice(0,200));process.exit(0)})});r.on('response',res=>{console.log('HTTP',res.statusCode);process.exit(1)});r.end()"
-```
-Should print `{"type":"system_state","active":false,"cycles":0}`.
+Each device keeps a copy, so the app works offline and syncs when the controller is back. If two devices
+start a run on the same tumbler offline, the first to reach the controller wins. The other is kept as
+**overridden**. The API is described at the top of [lib/runs-api.ts](lib/runs-api.ts).
+
+| Status line | Meaning |
+|---|---|
+| Saved on the tumbler | up to date |
+| Offline · changes will sync | waiting for the controller |
+| Updated on another device | someone else just changed it |
+| Saved on this device only | controller firmware predates shared runs; flash the current firmware |
+
+Demo Mode runs stay on the device and never reach a controller.
+
+---
 
 ## Repo map
 
-- [app/](app/) — Next.js app router pages (dashboard, settings, account, configure, analytics; `/logs` redirects to analytics, which now holds the readings table)
-- [components/](components/) — React components, shadcn/ui
-- [lib/](lib/) — frontend state and helpers ([dashboard-context.tsx](lib/dashboard-context.tsx), [settings.ts](lib/settings.ts), [api.ts](lib/api.ts), [pin-auth.ts](lib/pin-auth.ts))
-- [firmware/](firmware/) — ESP32 controller firmware (PlatformIO): sensors, motor drive, Wi-Fi, REST + WebSocket API
-- [vision/](vision/) — leather defect model: training (Anomalib PatchCore), evaluation and the inspection server the Inspection page talks to
-- [backend/](backend/) — legacy Raspberry Pi / laptop dev server: FastAPI app ([app.py](backend/app.py), [main.py](backend/main.py)), sensor readers, relay controller, OTP service, [setup.sh](backend/setup.sh), [requirements.txt](backend/requirements.txt)
-- [android/](android/) — Capacitor Android wrapper, only relevant if you want a native APK
-- `out/` — static-export build artifact (generated, not in git)
-- [public/](public/) — static assets served by Next/PWA, plus the generated `sw.js`
+| Path | What |
+|---|---|
+| [app/](app/) | Next.js pages (dashboard, tumbler, run, analytics, inspection, settings, account) |
+| [components/](components/) | React components (shadcn/ui) |
+| [lib/](lib/) | App state and API clients: [dashboard-context.tsx](lib/dashboard-context.tsx), [api.ts](lib/api.ts), [runs-api.ts](lib/runs-api.ts), [recipe-drive.ts](lib/recipe-drive.ts), [use-vision.ts](lib/use-vision.ts) |
+| [firmware/](firmware/) | ESP32 tumbler controller (PlatformIO): motor drive, API, run storage, USB/Bluetooth bridge |
+| [tools/usb_bridge.py](tools/usb_bridge.py) | Serves the controller's API on localhost over USB or Bluetooth, and relays the sensor board |
+| [vision/](vision/) | Defect model: training, evaluation, inspection server |
+| [android/](android/) | Capacitor Android wrapper |
+| [docs/](docs/) | User guide, troubleshooting, components and wiring |
+| [backend/](backend/) | Legacy Raspberry Pi / FastAPI server (see below) |
 
-## Stack
+**Stack:** Next.js 16 (static export), React 19, Tailwind v4, shadcn/Radix, Capacitor · ESP32 Arduino
+(PlatformIO), ESPAsyncWebServer, ArduinoJson · Python FastAPI · Anomalib PatchCore + ONNX Runtime.
 
-Frontend: Next.js 16 (webpack, `output: 'export'`), React 19, Tailwind v4, shadcn/Radix, `next-pwa@5.6`, Recharts/Chart.js, Capacitor.
-Controller: ESP32 (Arduino framework, PlatformIO), ESPAsyncWebServer, ArduinoJson.
-Legacy backend: Python 3.13, FastAPI, uvicorn, aiosqlite, httpx, `adafruit-circuitpython-ads1x15`, `lgpio`, RaspAp.
+---
+
+## Legacy Raspberry Pi backend
+
+Before the ESP32, a Raspberry Pi ran a FastAPI server (`backend/`) with the same API on port 8765. It is
+still useful as a laptop dev server with fake sensors:
+
+```bash
+cd backend
+python3 -m venv venv
+venv/bin/pip install fastapi "uvicorn[standard]" pydantic websockets aiosqlite httpx
+venv/bin/python main.py --mock
+```
+
+On a Pi, `cd backend && bash setup.sh` installs everything (1-Wire/I2C, venv, systemd services
+`sensorhub` and `sensorhub-pwa`). It is safe to re-run. Check it with
+`sudo systemctl status sensorhub sensorhub-pwa` and `journalctl -u sensorhub -f`. If the Pi's
+`Tumbler-Iot` hotspot doesn't come up, run `sudo systemctl restart hostapd@wlan0`.
+
+Optional services: **Twilio** SMS for Forgot-PIN (falls back to showing a test OTP on screen) and
+**Firebase** push (`FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` env vars, used by
+`app/api/send-fcm`).

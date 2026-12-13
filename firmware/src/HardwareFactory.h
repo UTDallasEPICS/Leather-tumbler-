@@ -14,6 +14,7 @@
 #include "sensors/Ads1115PhSensor.h"
 #include "sensors/Ds18b20Sensor.h"
 #include "sensors/MockSensors.h"
+#include "sensors/RemoteSensors.h"
 #include "sensors/Sensors.h"
 
 struct Hardware {
@@ -53,6 +54,17 @@ inline Hardware buildHardware(const AppConfig& cfg) {
   bool driveOk = hw.drive->begin();
   LOG("temperature sensor (%s): %s", hw.temperature->name(), tempOk ? "found" : "NOT FOUND");
   LOG("pH sensor (%s): %s", hw.ph->name(), phOk ? "found" : "NOT FOUND");
+  // No probe on this board: take readings pushed from the DAVA-Sensors board instead.
+  if (!tempOk) {
+    hw.temperature.reset(new RemoteTemperatureSensor());
+    hw.temperature->begin();
+    LOG("temperature: using remote readings (POST /api/sensors/push)");
+  }
+  if (!phOk) {
+    hw.ph.reset(new RemotePhSensor());
+    hw.ph->begin();
+    LOG("pH: using remote readings (POST /api/sensors/push)");
+  }
   LOG("drive (%s): %s", hw.drive->type(), driveOk ? "ready" : "NOT READY");
   return hw;
 }

@@ -109,6 +109,15 @@ The runs routes, their JSON and their rules are written down at the top of [lib/
 Python backend implements the same ones.
 
 New, optional: `POST /api/system/time {epochMs}` (the app sets the clock), `GET /api/system/info` (`controllerId`, firmware, IP, sensor and drive status), `GET /api/system/motor-status`,
+
+Drum control from the app: `POST /api/system/start?forMs=N` stops the drum by itself after N ms. The app
+sends this when a recipe step's timer starts the drum, so the drum stops on time even if the phone is
+closed or out of range. A plain start or any stop cancels the deadline. `system_state` frames also carry
+`speed`, `direction`, `supportsSpeed`, `supportsDirection` and `stopInMs`, and are re-sent after a speed or
+direction change so every phone's controls stay in step.
+
+Per-rig defaults (hotspot, drive type, pins, speed) can be compiled in from `include/secrets.h`; see
+`secrets.example.h`. The bench rig uses hotspot `Tumbler-Iot` and MD20A PWM on GPIO 18, DIR on GPIO 25.
 `POST /api/system/speed {percent}`, `POST /api/system/direction {direction}` (PWM drives only: `pwmdir` and `hbridge`).
 
 ## Differences from the Raspberry Pi backend

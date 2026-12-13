@@ -23,7 +23,43 @@
 
 static const char* NS = "dava";
 
+// Optional per-rig defaults from secrets.h, used until the setup portal saves something else.
+static void applyBuildDefaults(AppConfig& c) {
+#ifdef DEFAULT_HOTSPOT
+  c.hotspot = DEFAULT_HOTSPOT;
+#endif
+#ifdef DEFAULT_AP_SSID
+  c.apSsid = DEFAULT_AP_SSID;
+#endif
+#ifdef DEFAULT_AP_PASS
+  c.apPass = DEFAULT_AP_PASS;
+#endif
+#ifdef DEFAULT_DRIVE
+  c.driveType = DEFAULT_DRIVE;
+#endif
+#ifdef DEFAULT_MD_PWM_PIN
+  c.mdPwmPin = DEFAULT_MD_PWM_PIN;
+#endif
+#ifdef DEFAULT_MD_DIR_PIN
+  c.mdDirPin = DEFAULT_MD_DIR_PIN;
+#endif
+#ifdef DEFAULT_SPEED
+  c.defaultSpeed = DEFAULT_SPEED;
+#endif
+#ifdef DEFAULT_BLUETOOTH
+  c.bluetooth = DEFAULT_BLUETOOTH;
+#endif
+#ifdef DEFAULT_BT_NAME
+  c.btName = DEFAULT_BT_NAME;
+#endif
+#ifdef DEFAULT_BT_ONLY
+  c.btOnly = DEFAULT_BT_ONLY;
+#endif
+  (void)c;
+}
+
 void AppConfig::load() {
+  applyBuildDefaults(*this);
   Preferences p;
   p.begin(NS, false);
   wifiSsid = p.getString("ssid", DEFAULT_WIFI_SSID);

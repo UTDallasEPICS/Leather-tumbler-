@@ -22,6 +22,7 @@ import {
 import { useTumblers, type TumblerInfo } from "@/lib/tumblers"
 import { BackLink, CtaButton, PageTitle, SectionTitle, StatusDot, Sub } from "@/components/tumbler/parts"
 import { useDrumControl } from "@/components/tumbler/drum-control"
+import { MotorControls } from "@/components/tumbler/motor-controls"
 import { FinishCard, StageCheckCard, StepCard } from "@/components/run/step-card"
 import { OverrideDialog, SyncLine } from "@/components/run/run-entry"
 
@@ -366,6 +367,7 @@ function LiveStrip({ t, warnings }: { t: TumblerInfo; warnings: LiveWarning[] })
           </button>
         )}
       </div>
+      <MotorControls t={t} className="mt-3 border-0 bg-brown-tint/60 p-3" />
       {warnings.map((w) => (
         <p key={w.id} className="mt-2.5 flex gap-2 rounded-xl bg-chart-3/20 px-3 py-2 text-[13px] leading-snug text-brown-dark">
           <TriangleAlert className="mt-0.5 size-4 shrink-0" />

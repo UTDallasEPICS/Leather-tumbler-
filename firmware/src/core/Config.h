@@ -17,6 +17,11 @@ struct AppConfig {
   String hostname = "tumbler";                 // reachable as tumbler.local where mDNS works
   uint16_t port = 8765;                        // same port the app already expects
   String timezone = "CST6CDT,M3.2.0,M11.1.0";  // POSIX TZ string (US Central)
+  // Bluetooth Classic serial link (same API as the USB bridge). Set from secrets.h at build time.
+  bool bluetooth = false;
+  String btName = "DAVA-Tumbler";  // the name the laptop sees when scanning
+  // Bluetooth only: no hotspot, Wi-Fi radio kept idle so it doesn't fight Bluetooth for airtime.
+  bool btOnly = false;
 
   // --- hardware selection ---
   bool mockHardware = false;  // simulated sensors + drive, for bench testing

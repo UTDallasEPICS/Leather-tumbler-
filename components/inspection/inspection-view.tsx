@@ -56,7 +56,9 @@ export function InspectionView() {
         <div>
           <PageTitle>Inspection</PageTitle>
           <Sub>
-            {vision.demo
+            {vision.offline
+              ? "Sample results while the defect model is offline."
+              : vision.demo
               ? "Demo Mode: real model results on public leather photos, linked to made-up runs."
               : vision.connection === "ready"
                 ? `Defect model on ${getVisionOrigin().replace("http://", "")}`
@@ -96,29 +98,31 @@ export function InspectionView() {
         </div>
       </div>
 
-      {vision.connection === "offline" && !vision.demo ? (
-        <div className={cn(card, "mt-6 flex gap-4 p-5")}>
-          <ServerOff className="mt-0.5 size-6 shrink-0 text-primary" />
-          <div>
-            <p className="font-semibold">Can&apos;t reach the inspection server at {getVisionOrigin()}</p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              The defect model runs on a laptop or mini PC on the same Wi-Fi, not on the tumbler controller. Start it there with{" "}
-              <code className="rounded bg-muted px-1 py-0.5 text-xs">python service.py</code> in the <code className="rounded bg-muted px-1 py-0.5 text-xs">vision</code>{" "}
-              folder, then set its address under Connection. Or turn on Demo Mode to look around.
+      {vision.offline && (
+        <div className={cn(card, "mt-6 flex gap-3 border-chart-3 bg-chart-3/10 p-4")}>
+          <ServerOff className="mt-0.5 size-5 shrink-0 text-primary" />
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold">Inspection server offline: showing sample results</p>
+            <p className="mt-0.5 text-sm text-muted-foreground">
+              Can&apos;t reach the defect model at {getVisionOrigin()}. These are real model results on public leather photos, so you can
+              try the page. It switches to the live model by itself once{" "}
+              <code className="rounded bg-muted px-1 py-0.5 text-xs">python service.py</code> is running.
             </p>
             {vision.error && <p className="mt-1 text-xs text-muted-foreground">({vision.error})</p>}
-            <div className="mt-3 flex gap-2">
-              <button type="button" onClick={() => vision.reload()} className={toolButton}>
-                <RefreshCw className="size-4 text-brown" />
-                Try again
-              </button>
-              <Link href="/settings" className={toolButton}>
-                Connection settings
-              </Link>
-            </div>
+          </div>
+          <div className="flex shrink-0 flex-col gap-2 sm:flex-row">
+            <button type="button" onClick={() => vision.reload()} className={toolButton}>
+              <RefreshCw className="size-4 text-brown" />
+              Retry
+            </button>
+            <Link href="/settings" className={toolButton}>
+              Settings
+            </Link>
           </div>
         </div>
-      ) : vision.connection === "loading" || !vision.status ? (
+      )}
+
+      {vision.connection === "loading" || !vision.status ? (
         <p className="mt-6 text-sm text-muted-foreground">Loading…</p>
       ) : (
         <>

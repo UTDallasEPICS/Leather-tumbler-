@@ -34,8 +34,10 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { CtaButton } from "@/components/tumbler/parts"
+import { useStartCheck } from "@/components/tumbler/drum-control"
 
-type Actions = ReturnType<typeof useRunActions>
+/** the run's actions, plus whether the drum follows the step timers (tumbler online) */
+type Actions = ReturnType<typeof useRunActions> & { drives?: boolean }
 type Measure = Extract<Action, { kind: "measure" }>
 type Confirm = Extract<Action, { kind: "confirm" }>
 type Intermittent = Extract<Action, { kind: "intermittent" }>
@@ -85,12 +87,12 @@ export function CheckRow({
   )
 }
 
-function TimerButtons({ ticking, started, onStart, onPause, onReset }: { ticking: boolean; started: boolean; onStart: () => void; onPause: () => void; onReset?: () => void }) {
+function TimerButtons({ ticking, started, onStart, onPause, onReset, drum }: { ticking: boolean; started: boolean; onStart: () => void; onPause: () => void; onReset?: () => void; drum?: boolean }) {
   return (
     <div className="mt-4 flex items-center justify-center gap-3">
       <CtaButton className="flex w-auto items-center gap-2 px-7 py-3 text-base" onClick={ticking ? onPause : onStart}>
         {ticking ? <Pause className="size-4" /> : <Play className="size-4" />}
-        {ticking ? "Pause" : started ? "Resume" : "Start timer"}
+        {drum ? (ticking ? "Pause drum" : started ? "Resume drum" : "Start drum") : ticking ? "Pause" : started ? "Resume" : "Start timer"}
       </CtaButton>
       {started && onReset && (
         <button type="button" onClick={onReset} aria-label="Reset timer" className="grid size-11 place-items-center rounded-full text-brown hover:bg-background">
@@ -138,7 +140,13 @@ function Countdown({ step, s, k, act, now }: { step: RecipeStep; s: StepState; k
           onStart={() => act.startTimer(k)}
           onPause={() => act.pauseTimer(k)}
           onReset={() => act.resetTimer(k)}
+          drum={act.drives && a.kind === "run"}
         />
+      )}
+      {act.drives && !c.finished && (
+        <div className="mt-2 text-[12px] text-muted-foreground">
+          {a.kind === "run" ? "The drum starts and stops with this timer" : "The drum stays stopped during the rest"}
+        </div>
       )}
     </div>
   )
@@ -164,12 +172,14 @@ function IntermittentRuns({ step, s, k, act, now }: { step: RecipeStep; s: StepS
           <div className="font-display mt-1 text-2xl font-bold">
             {cy.count} runs of {a.runMinutes} min
           </div>
-          <div className="mt-1 text-[13px] text-muted-foreground">Start the timer as the drum starts its first run.</div>
+          <div className="mt-1 text-[13px] text-muted-foreground">
+            {act.drives ? "The drum runs and rests on this schedule by itself." : "Start the timer as the drum starts its first run."}
+          </div>
         </>
       ) : (
         <>
           <div className={cn("font-display mt-1 text-2xl font-bold", runNow && "text-primary")}>
-            {cy.phase === "run" ? "Run the drum now" : "Drum resting"}
+            {cy.phase === "run" ? (act.drives ? "Drum running" : "Run the drum now") : "Drum resting"}
           </div>
           <div className="font-display mt-1 text-[44px] leading-none font-bold tracking-tight tabular-nums">{clock(cy.phaseRemaining)}</div>
           <div className="mt-1 text-[13px] text-muted-foreground">
@@ -188,7 +198,7 @@ function IntermittentRuns({ step, s, k, act, now }: { step: RecipeStep; s: StepS
         </>
       )}
       {!c.finished && (
-        <TimerButtons ticking={c.ticking} started={!!s.timer} onStart={() => act.startTimer(k)} onPause={() => act.pauseTimer(k)} />
+        <TimerButtons ticking={c.ticking} started={!!s.timer} onStart={() => act.startTimer(k)} onPause={() => act.pauseTimer(k)} drum={act.drives} />
       )}
     </div>
   )
@@ -393,8 +403,19 @@ function whatsLeft(step: RecipeStep, s: StepState, now: number): string | null {
 
 export function StepCard({ run, t, history, now }: { run: Run; t: TumblerInfo; history: Run[]; now: number }) {
   const ph = phaseOf(run)
-  const act = useRunActions(run)
+  const raw = useRunActions(run)
+  const lid = useStartCheck()
   const [askEarly, setAskEarly] = useState(false)
+  // with the tumbler online the drum follows this step's timers (lib/recipe-drive.ts), so anything that
+  // turns it gets the same loaded / lid-closed check as the Start button
+  const turns = ph.kind === "step" && (ph.step.action?.kind === "run" || ph.step.action?.kind === "intermittent")
+  const act = {
+    ...raw,
+    drives: t.online,
+    startTimer: (key: string) => (t.online && turns ? lid.ask(() => raw.startTimer(key)) : raw.startTimer(key)),
+    startExtra: (key: string, minutes: number) => (t.online ? lid.ask(() => raw.startExtra(key, minutes)) : raw.startExtra(key, minutes)),
+    resumeExtra: (key: string) => (t.online ? lid.ask(() => raw.resumeExtra(key)) : raw.resumeExtra(key)),
+  }
   if (ph.kind !== "step") return null
   const { stage, step, key: k } = ph
   const s = stepStateOf(run, k)
@@ -492,6 +513,7 @@ export function StepCard({ run, t, history, now }: { run: Run; t: TumblerInfo; h
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      {lid.dialog}
     </section>
   )
 }
