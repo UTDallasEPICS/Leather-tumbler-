@@ -17,6 +17,53 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Checkbox } from "@/components/ui/checkbox"
 
+/** ask(fn) runs fn once both safety boxes are ticked; for anything that will turn the drum (recipe step
+ * timers start it too). Render `dialog` somewhere in the screen. */
+export function useStartCheck() {
+  const [pending, setPending] = useState<null | (() => void)>(null)
+  const [loaded, setLoaded] = useState(false)
+  const [closed, setClosed] = useState(false)
+  const ask = (fn: () => void) => {
+    setLoaded(false)
+    setClosed(false)
+    setPending(() => fn)
+  }
+  const dialog = (
+    <AlertDialog open={pending !== null} onOpenChange={(o) => !o && setPending(null)}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Ready to turn the drum?</AlertDialogTitle>
+          <AlertDialogDescription>This starts the drum. Check both first.</AlertDialogDescription>
+        </AlertDialogHeader>
+        <div className="space-y-3">
+          <label className="flex items-center gap-3 text-sm">
+            <Checkbox checked={loaded} onCheckedChange={(v) => setLoaded(v === true)} />
+            The drum is loaded and ready.
+          </label>
+          <label className="flex items-center gap-3 text-sm">
+            <Checkbox checked={closed} onCheckedChange={(v) => setClosed(v === true)} />
+            The lid is closed and secured.
+          </label>
+        </div>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Not yet</AlertDialogCancel>
+          <AlertDialogAction
+            disabled={!(loaded && closed)}
+            onClick={() => {
+              const fn = pending
+              setPending(null)
+              fn?.()
+            }}
+          >
+            Start the drum
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
+  return { ask, dialog }
+}
+
 /** request() asks to start or stop, whichever applies; render `dialogs` somewhere in the screen. */
 export function useDrumControl(t: TumblerInfo) {
   const { start, stop } = useDashboard()

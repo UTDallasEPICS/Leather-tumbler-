@@ -40,6 +40,23 @@ export interface Config {
 }
 
 export type ConnectionStatus = "connected" | "connecting" | "disconnected"
+
+/** The drum motor as the controller reports it. supports* are false for on/off-only drives (Shelly, relay). */
+export interface MotorState {
+  speed: number
+  direction: api.Direction
+  supportsSpeed: boolean
+  supportsDirection: boolean
+  /** wall-clock ms when the controller will stop the drum by itself, or null */
+  stopAt: number | null
+}
+
+export interface StartOptions {
+  /** the controller stops the drum by itself after this long */
+  forMs?: number
+  /** skip the "Tumbler started" notification (automatic starts from a recipe step) */
+  quiet?: boolean
+}
 export type Status = "Forward" | "Rest" | "Disconnected"
 
 interface DashboardState {
@@ -53,8 +70,11 @@ interface DashboardState {
   config: Config
   isRunning: boolean
   demoMode: boolean
-  start: () => Promise<void> | void
-  stop: () => Promise<void> | void
+  motor: MotorState
+  start: (opts?: StartOptions) => Promise<boolean>
+  stop: (opts?: { quiet?: boolean }) => Promise<boolean>
+  setSpeed: (percent: number) => Promise<boolean>
+  setDirection: (direction: api.Direction) => Promise<boolean>
   resetCycles: () => void
   clearLogs: () => void
   clearNotificationLogs: () => void
@@ -85,6 +105,9 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
   const [notificationLogs, setNotificationLogs] = useState<NotificationLog[]>([])
   const [config, setConfig] = useState<Config>({ heatLimit: 50, phLowLimit: 5, phHighLimit: 10, numCycles: 10 })
   const [isRunning, setIsRunning] = useState(false)
+  const [motor, setMotor] = useState<MotorState>({
+    speed: 70, direction: "forward", supportsSpeed: false, supportsDirection: false, stopAt: null,
+  })
   const [demoMode, setDemoMode] = useState(false)
   const [heatWarningActive, setHeatWarningActive] = useState(false)
   const [phWarningActive, setPhWarningActive] = useState(false)
@@ -430,6 +453,13 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         break
       case "system_state":
         setIsRunning(data.active); setCycles(data.cycles ?? 0); setStatus(data.active ? "Forward" : "Disconnected")
+        setMotor((m) => ({
+          speed: typeof data.speed === "number" ? data.speed : m.speed,
+          direction: data.direction === "reverse" ? "reverse" : data.direction === "forward" ? "forward" : m.direction,
+          supportsSpeed: data.supportsSpeed ?? m.supportsSpeed,
+          supportsDirection: data.supportsDirection ?? m.supportsDirection,
+          stopAt: data.active && typeof data.stopInMs === "number" ? Date.now() + data.stopInMs : null,
+        }))
         break
       case "logs_cleared":
         setLogs([])
@@ -464,6 +494,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     setConnectionStatus("connected")
     setStatus("Disconnected")
     setIsRunning(false)
+    setMotor((m) => ({ ...m, supportsSpeed: true, supportsDirection: true, stopAt: null }))
     demoTempRef.current = 25.0
     demoPhRef.current = 7.0
     setHeat(25.0)
@@ -598,7 +629,9 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     } catch { return false }
   }, [])
 
-  const start = useCallback(async () => {
+  const start = useCallback(async (opts: StartOptions = {}): Promise<boolean> => {
+    const { forMs, quiet } = opts
+    const announce = (msg: string) => { if (!quiet) notifyUser(msg) }
     overheatWarnedRef.current = false
     phLowWarnedRef.current = false
     phHighWarnedRef.current = false
@@ -608,17 +641,19 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     if (getSettings().demoMode) {
       setIsRunning(true);
       setStatus("Forward");
-      notifyUser("Tumbler started");
-      return
+      setMotor((m) => ({ ...m, stopAt: forMs ? Date.now() + forMs : null }))
+      announce("Tumbler started");
+      return true
     }
     try {
-      const response = await api.startSystem()
+      const response = await api.startSystem(forMs)
       if (response.success) {
         setIsRunning(true)
         setStatus("Forward")
         setCycles(response.state.cycles)
-        notifyUser("Tumbler started")
-        return
+        setMotor((m) => ({ ...m, stopAt: forMs ? Date.now() + forMs : null }))
+        announce("Tumbler started")
+        return true
       }
     } catch (err) {
       console.error("startSystem failed:", err)
@@ -626,11 +661,14 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     const settings = getSettings()
     if (settings.shellyDirectEnabled && settings.shellyIp) {
       const ok = await shellyDirectOn()
-      if (ok) notifyUser("Tumbler started")
+      if (ok) announce("Tumbler started")
+      return ok
     }
+    return false
   }, [shellyDirectOn, notifyUser])
 
-  const stop = useCallback(async () => {
+  const stop = useCallback(async (opts: { quiet?: boolean } = {}): Promise<boolean> => {
+    const announce = (msg: string) => { if (!opts.quiet) notifyUser(msg) }
     overheatWarnedRef.current = false
     phLowWarnedRef.current = false
     phHighWarnedRef.current = false
@@ -643,8 +681,9 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       setPh(7)
       phRef.current = 7
       heatRef.current = 0
-      notifyUser("Tumbler stopped");
-      return
+      setMotor((m) => ({ ...m, stopAt: null }))
+      announce("Tumbler stopped");
+      return true
     }
     try {
       const response = await api.stopSystem()
@@ -656,8 +695,9 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         phRef.current = 7
         heatRef.current = 0
         setCycles(response.state.cycles)
-        notifyUser("Tumbler stopped")
-        return
+        setMotor((m) => ({ ...m, stopAt: null }))
+        announce("Tumbler stopped")
+        return true
       }
     } catch (err) {
       console.error("stopSystem failed:", err)
@@ -665,9 +705,38 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     const settings = getSettings()
     if (settings.shellyDirectEnabled && settings.shellyIp) {
       const ok = await shellyDirectOff()
-      if (ok) notifyUser("Tumbler stopped")
+      if (ok) announce("Tumbler stopped")
+      return ok
     }
+    return false
   }, [shellyDirectOff, notifyUser])
+
+  const setSpeed = useCallback(async (percent: number): Promise<boolean> => {
+    const p = Math.max(0, Math.min(100, Math.round(percent)))
+    if (getSettings().demoMode) { setMotor((m) => ({ ...m, speed: p })); return true }
+    try {
+      const r = await api.setMotorSpeed(p)
+      if (r.success === false) return false
+      setMotor((m) => ({ ...m, speed: r.speed ?? p }))
+      return true
+    } catch (err) {
+      console.error("setMotorSpeed failed:", err)
+      return false
+    }
+  }, [])
+
+  const setDirection = useCallback(async (direction: api.Direction): Promise<boolean> => {
+    if (getSettings().demoMode) { setMotor((m) => ({ ...m, direction })); return true }
+    try {
+      const r = await api.setMotorDirection(direction)
+      if (r.success === false) return false
+      setMotor((m) => ({ ...m, direction: r.direction ?? direction }))
+      return true
+    } catch (err) {
+      console.error("setMotorDirection failed:", err)
+      return false
+    }
+  }, [])
 
   const resetCycles = useCallback(() => {
     if (getSettings().demoMode) { setCycles(0); demoCycleCounterRef.current = 0; return }
@@ -693,7 +762,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     <DashboardContext.Provider
       value={{
         status, connectionStatus, heat, ph, cycles, logs, notificationLogs, config, isRunning, demoMode,
-        start, stop, resetCycles, clearLogs, clearNotificationLogs, updateConfig, reconnect, subscribe,
+        motor, start, stop, setSpeed, setDirection, resetCycles, clearLogs, clearNotificationLogs, updateConfig, reconnect, subscribe,
         shellyDirectOn, shellyDirectOff,
       }}
     >

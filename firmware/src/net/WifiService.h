@@ -4,6 +4,7 @@
 #include <Arduino.h>
 #include <ESPmDNS.h>
 #include <WiFi.h>
+#include <esp_netif.h>
 #include "../core/Config.h"
 #include "../core/Log.h"
 
@@ -24,6 +25,18 @@ class WifiService {
                                        : WiFi.softAP(cfg.apSsid.c_str());
     if (ok) LOG("wifi: hotspot '%s' up, IP %s", cfg.apSsid.c_str(), WiFi.softAPIP().toString().c_str());
     else LOG("wifi: could not start hotspot");
+    return ok;
+  }
+
+  // Bluetooth-only mode: bring the network stack up (the web server and the bridges' loopback to
+  // 127.0.0.1 need it) but join nothing and broadcast nothing, so Bluetooth has the radio.
+  bool startIdle() {
+    // No Wi-Fi driver at all (it holds ~50 KB of RAM even when idle, which Bluetooth needs).
+    // Only the TCP/IP stack, so the web server can listen on 127.0.0.1 for the bridges.
+    WiFi.mode(WIFI_OFF);
+    bool ok = esp_netif_init() == ESP_OK;
+    idle_ = true;
+    LOG("wifi: off (Bluetooth only)");
     return ok;
   }
 
@@ -60,6 +73,7 @@ class WifiService {
     if (millis() - lastCheck_ < 10000) return;
     lastCheck_ = millis();
     if (WiFi.getMode() == WIFI_AP) return;  // hotspot has nothing to reconnect
+    if (idle_) return;
     if (WiFi.status() != WL_CONNECTED) {
       LOG("wifi: link down, reconnecting");
       WiFi.reconnect();
@@ -68,4 +82,5 @@ class WifiService {
 
  private:
   uint32_t lastCheck_ = 0;
+  bool idle_ = false;
 };

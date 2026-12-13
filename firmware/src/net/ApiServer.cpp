@@ -4,6 +4,7 @@
 #include <WiFi.h>
 #include <memory>
 #include "../core/Log.h"
+#include "../sensors/RemoteSensors.h"
 #include "../services/Phone.h"
 #include "WifiService.h"
 
@@ -38,6 +39,14 @@ void ApiServer::fillState(JsonDocument& doc) {
   StateSnapshot s = c_.state.snapshot();
   doc["active"] = s.active;
   doc["cycles"] = s.cycles;
+  // extras the app uses for its speed / direction controls (older apps ignore them)
+  IDrive& d = *c_.hw.drive;
+  doc["speed"] = d.speed();
+  doc["direction"] = d.forward() ? "forward" : "reverse";
+  doc["supportsSpeed"] = d.supportsSpeed();
+  doc["supportsDirection"] = d.supportsDirection();
+  uint32_t at = stopAtMs_;
+  if (s.active && at != 0) doc["stopInMs"] = (int32_t)(at - millis()) > 0 ? (uint32_t)(at - millis()) : 0;
 }
 
 String ApiServer::stateFrame() {
@@ -60,7 +69,12 @@ void ApiServer::fillMotor(JsonVariant doc) {
   doc["supportsDirection"] = d.supportsDirection();
 }
 
-void ApiServer::broadcastState() { ws_.textAll(stateFrame()); }
+void ApiServer::pushAll(const String& frame) {
+  ws_.textAll(frame);
+  if (sink_) sink_(frame);
+}
+
+void ApiServer::broadcastState() { pushAll(stateFrame()); }
 
 void ApiServer::broadcastReading(const char* type, const Reading& r) {
   JsonDocument doc;
@@ -70,7 +84,7 @@ void ApiServer::broadcastReading(const char* type, const Reading& r) {
   doc["timestamp"] = r.ts;
   String out;
   serializeJson(doc, out);
-  ws_.textAll(out);
+  pushAll(out);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -121,14 +135,38 @@ void ApiServer::begin() {
   LOG("api: listening on port %u", (unsigned)c_.cfg.port);
 }
 
-void ApiServer::loop() { ws_.cleanupClients(); }
+void ApiServer::loop() {
+  ws_.cleanupClients();
+  // A timed start (a recipe step's countdown) ends here even if no app is connected any more.
+  uint32_t at = stopAtMs_;
+  if (at != 0 && (int32_t)(millis() - at) >= 0) {
+    stopAtMs_ = 0;
+    if (c_.hw.drive->stop()) {
+      c_.state.setActive(false);
+      broadcastState();
+      LOG("api: timed run finished, drum stopped");
+    }
+  }
+}
 
 // ---------------------------------------------------------------------------------------------
 // /api/system
 // ---------------------------------------------------------------------------------------------
 
 void ApiServer::handleDrive(AsyncWebServerRequest* req, bool on) {
+  // POST /api/system/start?forMs=N stops the drum by itself after N ms (max 24 h); a plain start
+  // or any stop cancels an earlier deadline.
+  uint32_t forMs = 0;
+  if (on && req->hasParam("forMs")) {
+    long v = req->getParam("forMs")->value().toInt();
+    if (v > 0) forMs = (uint32_t)min(v, 24L * 3600L * 1000L);
+  }
+  stopAtMs_ = 0;
   bool ok = on ? c_.hw.drive->start() : c_.hw.drive->stop();
+  if (ok && forMs > 0) {
+    uint32_t at = millis() + forMs;
+    stopAtMs_ = at == 0 ? 1 : at;
+  }
   // Only record what actually happened: if the drive didn't confirm, the app sees success=false
   // and (if enabled) falls back to switching the Shelly directly.
   if (ok) c_.state.setActive(on);
@@ -142,7 +180,7 @@ void ApiServer::handleDrive(AsyncWebServerRequest* req, bool on) {
   sendJson(req, 200, doc);
 
   if (ok) broadcastState();
-  LOG("api: %s -> %s", on ? "start" : "stop", ok ? "ok" : "drive did not confirm");
+  LOG("api: %s%s -> %s", on ? "start" : "stop", forMs ? " (timed)" : "", ok ? "ok" : "drive did not confirm");
 }
 
 void ApiServer::routeSystem() {
@@ -172,7 +210,7 @@ void ApiServer::routeSystem() {
     JsonDocument doc;
     doc["success"] = true;
     sendJson(req, 200, doc);
-    ws_.textAll("{\"type\":\"logs_cleared\"}");
+    pushAll("{\"type\":\"logs_cleared\"}");
   });
 
   // The app tells us the time when it connects, because a hotspot-mode controller has no internet.
@@ -248,6 +286,7 @@ void ApiServer::routeMotor() {
     JsonDocument doc;
     fillMotor(doc);
     sendJson(req, 200, doc);
+    broadcastState();
   });
   speed->setMethod(HTTP_POST);
   server_.addHandler(speed);
@@ -266,6 +305,7 @@ void ApiServer::routeMotor() {
     JsonDocument doc;
     fillMotor(doc);
     sendJson(req, 200, doc);
+    broadcastState();
   });
   direction->setMethod(HTTP_POST);
   server_.addHandler(direction);
@@ -276,6 +316,20 @@ void ApiServer::routeMotor() {
 // ---------------------------------------------------------------------------------------------
 
 void ApiServer::routeReadings() {
+  // readings from the DAVA-Sensors board, relayed by the laptop bridge; either value may be missing
+  server_.on("/api/sensors/push", HTTP_POST, [](AsyncWebServerRequest* req) {
+    bool any = false;
+    if (req->hasParam("temp")) {
+      remoteFeed().pushTemp(req->getParam("temp")->value().toFloat());
+      any = true;
+    }
+    if (req->hasParam("ph")) {
+      remoteFeed().pushPh(req->getParam("ph")->value().toFloat());
+      any = true;
+    }
+    sendMessage(req, any ? 200 : 400, any, any ? "ok" : "give temp and/or ph");
+  });
+
   server_.on("/api/readings/history", HTTP_GET, [this](AsyncWebServerRequest* req) {
     long limit = 100;
     if (req->hasParam("limit")) limit = req->getParam("limit")->value().toInt();
@@ -397,8 +451,8 @@ struct RunList {
   String piece;
   size_t pos = 0;
 
+  // the next piece into `piece`; false once everything has been sent
   bool load(RunStore& store) {
-    pos = 0;
     if (part == 0) {
       piece = head;
       part = 1;
@@ -424,7 +478,11 @@ struct RunList {
   size_t fill(RunStore& store, uint8_t* buf, size_t maxLen) {
     size_t n = 0;
     while (n < maxLen) {
-      if (pos >= piece.length() && !load(store)) break;
+      if (pos >= piece.length()) {
+        // only start over on a new piece: resetting pos at the end would send the tail again, forever
+        if (!load(store)) break;
+        pos = 0;
+      }
       size_t take = std::min(maxLen - n, (size_t)(piece.length() - pos));
       memcpy(buf + n, piece.c_str() + pos, take);
       n += take;
@@ -440,7 +498,7 @@ void ApiServer::broadcastRun(const RunChange& change) {
   char buf[120];
   snprintf(buf, sizeof buf, "{\"type\":\"run_updated\",\"id\":\"%s\",\"rev\":%u,\"seq\":%u}", change.id.c_str(), (unsigned)change.rev,
            (unsigned)change.seq);
-  ws_.textAll(buf);
+  pushAll(String(buf));
 }
 
 void ApiServer::sendRun(AsyncWebServerRequest* req, int code, JsonVariantConst run) {

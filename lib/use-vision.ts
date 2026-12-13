@@ -21,6 +21,16 @@ export function useVision() {
   const [list, setList] = useState<Inspection[]>([])
   const [connection, setConnection] = useState<VisionConnection>("loading")
   const [error, setError] = useState<string | null>(null)
+  // inspection server unreachable: show the sample set on this page only (global Demo Mode would also fake the tumbler)
+  const [fallback, setFallback] = useState(false)
+  const demo = demoMode || fallback
+
+  const showDemo = useCallback(() => {
+    const d = demoState()
+    setStatus(d.status)
+    setList(d.list)
+    setConnection("ready")
+  }, [])
 
   const load = useCallback(async () => {
     if (demoMode) {
@@ -29,6 +39,7 @@ export function useVision() {
       setList(d.list)
       setConnection("ready")
       setError(null)
+      setFallback(false)
       return
     }
     try {
@@ -37,16 +48,25 @@ export function useVision() {
       setList(l)
       setConnection("ready")
       setError(null)
+      setFallback(false)
     } catch (e) {
-      setConnection("offline")
       setError(e instanceof Error ? e.message : String(e))
+      setFallback(true)
+      showDemo()
     }
-  }, [demoMode])
+  }, [demoMode, showDemo])
 
   useEffect(() => {
     setConnection("loading")
     load()
   }, [load])
+
+  // while on the sample set, keep checking for the real server (e.g. once training finishes)
+  useEffect(() => {
+    if (!fallback || demoMode) return
+    const t = setInterval(load, 15000)
+    return () => clearInterval(t)
+  }, [fallback, demoMode, load])
 
   /** A photo from the camera or files (real), or one of the demo photos by id (Demo Mode). */
   const inspect = useCallback(
@@ -68,7 +88,7 @@ export function useVision() {
     async (id: Inspection["id"], value: string | null) => {
       // show the answer straight away; the server copy follows
       setList((l) => l.map((i) => (i.id === id ? { ...i, label: value } : i)))
-      if (demoMode) {
+      if (demo) {
         demoLabel(id, value)
         return load()
       }
@@ -79,32 +99,32 @@ export function useVision() {
         throw e
       }
     },
-    [demoMode, load],
+    [demo, load],
   )
 
   const setThreshold = useCallback(
     async (t: number) => {
-      if (demoMode) {
+      if (demo) {
         demoSetThreshold(t)
         return load()
       }
       setStatus(await visionApi.setThreshold(t))
     },
-    [demoMode, load],
+    [demo, load],
   )
 
   const remove = useCallback(
     async (id: Inspection["id"]) => {
       setList((l) => l.filter((i) => i.id !== id))
-      if (demoMode) {
+      if (demo) {
         demoRemove(id)
         return load()
       }
       await visionApi.remove(id)
       visionApi.status().then(setStatus, () => {})
     },
-    [demoMode, load],
+    [demo, load],
   )
 
-  return { demo: demoMode, status, list, connection, error, reload: load, inspect, label, setThreshold, remove }
+  return { demo, offline: fallback && !demoMode, status, list, connection, error, reload: load, inspect, label, setThreshold, remove }
 }

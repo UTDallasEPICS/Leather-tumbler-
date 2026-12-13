@@ -82,8 +82,37 @@ async function request<T>(
   return (await response.json()) as T
 }
 
-export function startSystem(): Promise<SystemActionResponse> {
-  return request("/system/start", { method: "POST" })
+/** forMs: the controller stops the drum by itself after this long, even if no app is connected. */
+export function startSystem(forMs?: number): Promise<SystemActionResponse> {
+  const q = forMs && forMs > 0 ? `?forMs=${Math.round(forMs)}` : ""
+  return request(`/system/start${q}`, { method: "POST" })
+}
+
+export type Direction = "forward" | "reverse"
+
+export interface MotorStatusDTO {
+  type: string
+  running: boolean
+  speed: number
+  direction: Direction
+  supportsSpeed: boolean
+  supportsDirection: boolean
+  success?: boolean
+  message?: string
+}
+
+export function getMotorStatus(): Promise<MotorStatusDTO> {
+  return request("/system/motor-status", { method: "GET" })
+}
+
+/** 0-100 %. Only drives with PWM (MD20A / H-bridge) support it; others answer 400. */
+export function setMotorSpeed(percent: number): Promise<MotorStatusDTO> {
+  return request("/system/speed", { method: "POST", body: JSON.stringify({ percent: Math.round(percent) }) })
+}
+
+/** The controller brings the drum to rest before reversing. */
+export function setMotorDirection(direction: Direction): Promise<MotorStatusDTO> {
+  return request("/system/direction", { method: "POST", body: JSON.stringify({ direction }) })
 }
 
 export function stopSystem(): Promise<SystemActionResponse> {

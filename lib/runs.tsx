@@ -16,6 +16,7 @@ import { seededActiveRun, seededHistory } from "@/lib/run-demo"
 import { RunSync, clockNow, type Notice, type Pending } from "@/lib/run-sync"
 import { getSettings } from "@/lib/settings"
 import { useTumblers, type TumblerInfo } from "@/lib/tumblers"
+import { useRecipeDrive } from "@/lib/recipe-drive"
 
 export interface Timer {
   /** when it was last started; null while paused */
@@ -516,6 +517,9 @@ export function RunsProvider({ children }: { children: React.ReactNode }) {
   }, [demoMode, store.runs, synced.runs])
   const runsRef = useRef(runs)
   runsRef.current = runs
+
+  // the drum follows the active runs' step timers (lib/recipe-drive.ts)
+  useRecipeDrive(runs)
 
   // one clock for every run: sample readings into the runs kept here, and send each reminder once
   useEffect(() => {

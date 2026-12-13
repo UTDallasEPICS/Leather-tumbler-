@@ -22,6 +22,11 @@ class RelayController:
         self.shelly_ip = shelly_ip
         self.is_on: bool = False
         self._mock = not shelly_ip
+        # speed / direction: only the mock drive simulates them (mirrors the ESP32's PWM drives)
+        self.speed: int = 70
+        self.forward: bool = True
+        self.stop_task: asyncio.Task | None = None
+        self.stop_at: float | None = None  # loop time when a timed start ends
 
         if self._mock:
             log.info("Relay running in MOCK mode (no Shelly IP configured)")
@@ -91,6 +96,22 @@ class RelayController:
                 continue
 
         return False
+
+    @property
+    def supports_motor(self) -> bool:
+        return self._mock
+
+    def motor_fields(self) -> dict:
+        """Extra system_state fields the app's speed / direction controls use (same as the firmware)."""
+        out = {
+            "speed": self.speed,
+            "direction": "forward" if self.forward else "reverse",
+            "supportsSpeed": self.supports_motor,
+            "supportsDirection": self.supports_motor,
+        }
+        if self.is_on and self.stop_at is not None:
+            out["stopInMs"] = max(0, int((self.stop_at - asyncio.get_running_loop().time()) * 1000))
+        return out
 
     @property
     def state(self) -> bool:

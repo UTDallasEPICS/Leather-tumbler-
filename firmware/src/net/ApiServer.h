@@ -10,9 +10,11 @@
 //   PUT  /api/runs/<id>               (the contract is at the top of lib/runs-api.ts in the app)
 //   WS   /ws   (server push: system_state, temperature, ph, logs_cleared, run_updated)
 //
-// New and optional (used once the app grows speed/direction controls):
+// Extras the app's drum controls use (older apps ignore them):
 //   GET /api/system/info   GET /api/system/motor-status
 //   POST /api/system/speed {percent}   POST /api/system/direction {direction}
+//   POST /api/system/start?forMs=N    stop by itself after N ms (a recipe step's countdown)
+//   system_state frames also carry speed, direction, supportsSpeed, supportsDirection, stopInMs
 
 #include <ArduinoJson.h>
 #include <ESPAsyncWebServer.h>
@@ -28,6 +30,8 @@ class ApiServer {
   void broadcastState();
   void broadcastReading(const char* type, const Reading& r);
   void broadcastRun(const RunChange& change);
+  // also receives every WebSocket frame (the USB and Bluetooth bridges copy them out)
+  void setFrameSink(void (*sink)(const String&)) { sink_ = sink; }
 
  private:
   void setupCors();
@@ -40,6 +44,7 @@ class ApiServer {
   void routeStatusPage();
 
   void handleDrive(AsyncWebServerRequest* req, bool on);
+  void pushAll(const String& frame);
   void fillState(JsonDocument& doc);
   void fillMotor(JsonVariant doc);
   String stateFrame();
@@ -52,6 +57,8 @@ class ApiServer {
   static void sendMessage(AsyncWebServerRequest* req, int code, bool success, const char* message);
 
   AppContext& c_;
+  volatile uint32_t stopAtMs_ = 0;
+  void (*sink_)(const String&) = nullptr;  // millis() when a timed start ends; 0 = no deadline
   AsyncWebServer server_;
   AsyncWebSocket ws_;
 };
