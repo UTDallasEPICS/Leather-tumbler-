@@ -145,6 +145,7 @@ cd ..
 If upload fails with "Failed to connect", hold the **BOOT** button while it says `Connecting...`.
 If you can't open `/dev/ttyUSB0`, run `sudo usermod -aG dialout $USER`, then log out and back in.
 Wiring, pins and the first-boot setup portal are in [firmware/README.md](firmware/README.md).
+The sensor board has its own Arduino sketch: see [sensor-firmware/README.md](sensor-firmware/README.md).
 
 ### 5. Pair the boards over Bluetooth (Linux, once)
 
@@ -283,6 +284,7 @@ Demo Mode runs stay on the device and never reach a controller.
 | [components/](components/) | React components (shadcn/ui) |
 | [lib/](lib/) | App state and API clients: [dashboard-context.tsx](lib/dashboard-context.tsx), [api.ts](lib/api.ts), [runs-api.ts](lib/runs-api.ts), [recipe-drive.ts](lib/recipe-drive.ts), [use-vision.ts](lib/use-vision.ts) |
 | [firmware/](firmware/) | ESP32 tumbler controller (PlatformIO): motor drive, API, run storage, USB/Bluetooth bridge |
+| [sensor-firmware/](sensor-firmware/README.md) | Sensor board sketch (DS18B20, pH, Hall over Bluetooth "DAVA-Sensors") |
 | [tools/usb_bridge.py](tools/usb_bridge.py) | Serves the controller's API on localhost over USB or Bluetooth, and relays the sensor board |
 | [vision/](vision/) | Defect model: training, evaluation, inspection server |
 | [android/](android/) | Capacitor Android wrapper |
