@@ -46,6 +46,10 @@ The status updates on every phone and laptop connected to the same tumbler.
 **Safety**
 - The app sounds an alarm when temperature passes **35 °C** or pH leaves **6–8**.
 - While the app is open, it stops the tumbler automatically at the heat and pH limits set under **Configure**.
+- After an emergency stop, recipe steps **won't restart the drum by themselves**. Check the hides and
+  the reading, then press **Start** yourself to carry on.
+- Opening the app (or a second phone) never starts the drum. It only refreshes the timer of a drum that is
+  already turning. If you stopped the drum by hand mid-step, press **Start** when you're ready.
 - The controller always boots with the motor **stopped**, so a power cut never restarts the drum by itself.
 - When a recipe step starts the drum for a set time, the **controller** stops it on time even if the phone is
   closed or out of range.

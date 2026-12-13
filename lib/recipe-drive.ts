@@ -80,9 +80,11 @@ export function useRecipeDrive(runs: Run[]) {
         let want: { on: boolean; forMs: number } | null = null
         if (plan) {
           if (prev?.segment === plan.segment) continue
-          // first look after opening the app: re-send a start (it refreshes the deadline) but don't
-          // stop a drum someone may have started by hand
-          if (prev || plan.on) want = plan
+          // first look after opening the app: only refresh the deadline of a drum that is already
+          // turning. Never start one here (someone may have stopped it by hand, with the lid open),
+          // and don't stop a drum someone may have started by hand.
+          if (prev) want = plan
+          else if (plan.on && t.running) want = plan
         } else if (prev?.on && prev.segment !== null) {
           want = { on: false, forMs: 0 } // the step that turned the drum on is over (marked done, run ended)
         }
@@ -95,7 +97,7 @@ export function useRecipeDrive(runs: Run[]) {
         }
         busy.current.add(t.id)
         const done = () => busy.current.delete(t.id)
-        const p = want.on ? start({ forMs: want.forMs, quiet: true }) : stop({ quiet: true })
+        const p = want.on ? start({ forMs: want.forMs, quiet: true, auto: true }) : stop({ quiet: true })
         // on failure, remember the opposite so the next tick tries again
         const retry = () => last.current.set(t.id, { segment: "retry", on: !want.on })
         void p

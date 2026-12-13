@@ -56,6 +56,8 @@ export interface StartOptions {
   forMs?: number
   /** skip the "Tumbler started" notification (automatic starts from a recipe step) */
   quiet?: boolean
+  /** automatic start from a recipe step: refused after an emergency stop until a person presses Start */
+  auto?: boolean
 }
 export type Status = "Forward" | "Rest" | "Disconnected"
 
@@ -133,6 +135,9 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
   const phLowWarnedRef = useRef(false)
   const phHighWarnedRef = useRef(false)
   const killSwitchTriggeredRef = useRef(false)
+  // set by an emergency stop; unlike killSwitchTriggeredRef it survives the drum stopping, so a recipe
+  // step can't restart the drum by itself. Only a person pressing Start clears it.
+  const emergencyLatchRef = useRef(false)
   const phRef = useRef(ph)
   const heatRef = useRef(heat)
   const airRaidAudioRef = useRef<HTMLAudioElement | null>(null)
@@ -399,6 +404,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     if (!heatExceeded && !phExceeded) return
 
     killSwitchTriggeredRef.current = true
+    emergencyLatchRef.current = true
 
     if (heatExceeded) {
       notifyUser("EMERGENCY STOP: Temperature limit reached")
@@ -611,14 +617,17 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     }
   }, [cycles, isRunning, config.numCycles, notifyUser])
 
-  const shellyDirectOn = useCallback(async (): Promise<boolean> => {
+  // forMs: the Shelly switches itself off after that long (toggle_after), so a timed start still ends on time
+  const shellyOn = useCallback(async (forMs?: number): Promise<boolean> => {
     const settings = getSettings(); if (!settings.shellyIp) return false
+    const timer = forMs ? `&toggle_after=${Math.max(1, Math.ceil(forMs / 1000))}` : ""
     try {
-      const resp = await fetch(`http://${settings.shellyIp}/rpc/Switch.Set?id=0&on=true`, { signal: AbortSignal.timeout(5000) })
+      const resp = await fetch(`http://${settings.shellyIp}/rpc/Switch.Set?id=0&on=true${timer}`, { signal: AbortSignal.timeout(5000) })
       if (resp.ok) { setIsRunning(true); setStatus("Forward") }
       return resp.ok
     } catch { return false }
   }, [])
+  const shellyDirectOn = useCallback(() => shellyOn(), [shellyOn])
 
   const shellyDirectOff = useCallback(async (): Promise<boolean> => {
     const settings = getSettings(); if (!settings.shellyIp) return false
@@ -630,14 +639,20 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
   }, [])
 
   const start = useCallback(async (opts: StartOptions = {}): Promise<boolean> => {
-    const { forMs, quiet } = opts
+    const { forMs, quiet, auto } = opts
     const announce = (msg: string) => { if (!quiet) notifyUser(msg) }
-    overheatWarnedRef.current = false
-    phLowWarnedRef.current = false
-    phHighWarnedRef.current = false
-    killSwitchTriggeredRef.current = false
-    setHeatWarningActive(false)
-    setPhWarningActive(false)
+    if (auto) {
+      // a recipe step never overrides an emergency stop, and doesn't reset the warnings
+      if (emergencyLatchRef.current) return false
+    } else {
+      emergencyLatchRef.current = false
+      overheatWarnedRef.current = false
+      phLowWarnedRef.current = false
+      phHighWarnedRef.current = false
+      killSwitchTriggeredRef.current = false
+      setHeatWarningActive(false)
+      setPhWarningActive(false)
+    }
     if (getSettings().demoMode) {
       setIsRunning(true);
       setStatus("Forward");
@@ -660,12 +675,15 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     }
     const settings = getSettings()
     if (settings.shellyDirectEnabled && settings.shellyIp) {
-      const ok = await shellyDirectOn()
-      if (ok) announce("Tumbler started")
+      const ok = await shellyOn(forMs)
+      if (ok) {
+        setMotor((m) => ({ ...m, stopAt: forMs ? Date.now() + forMs : null }))
+        announce("Tumbler started")
+      }
       return ok
     }
     return false
-  }, [shellyDirectOn, notifyUser])
+  }, [shellyOn, notifyUser])
 
   const stop = useCallback(async (opts: { quiet?: boolean } = {}): Promise<boolean> => {
     const announce = (msg: string) => { if (!opts.quiet) notifyUser(msg) }

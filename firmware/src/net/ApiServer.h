@@ -19,6 +19,7 @@
 #include <ArduinoJson.h>
 #include <ESPAsyncWebServer.h>
 #include "../AppContext.h"
+#include "../core/Mutex.h"
 
 class ApiServer {
  public:
@@ -34,6 +35,7 @@ class ApiServer {
   void setFrameSink(void (*sink)(const String&)) { sink_ = sink; }
 
  private:
+  static constexpr uint32_t kStopRetryMs = 2000;  // a timed stop the drive did not confirm is retried this often
   void setupCors();
   void routeSystem();
   void routeMotor();
@@ -57,8 +59,9 @@ class ApiServer {
   static void sendMessage(AsyncWebServerRequest* req, int code, bool success, const char* message);
 
   AppContext& c_;
-  volatile uint32_t stopAtMs_ = 0;
-  void (*sink_)(const String&) = nullptr;  // millis() when a timed start ends; 0 = no deadline
+  volatile uint32_t stopAtMs_ = 0;  // millis() when a timed start ends; 0 = no deadline
+  Mutex driveMu_;                    // drive commands + the deadline (web task vs loop task)
+  void (*sink_)(const String&) = nullptr;
   AsyncWebServer server_;
   AsyncWebSocket ws_;
 };
