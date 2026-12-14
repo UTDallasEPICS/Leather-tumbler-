@@ -31,6 +31,12 @@ def _frame(state: dict, relay: RelayController) -> dict:
     return {"type": "system_state", **state, **relay.motor_fields()}
 
 
+# drive commands and the timed-stop deadline change together: a start arriving while the timed stop
+# is stopping the drum must not be undone by it
+_drive_lock = asyncio.Lock()
+STOP_RETRY_S = 2.0
+
+
 def _cancel_timer(relay: RelayController) -> None:
     if relay.stop_task and not relay.stop_task.done():
         relay.stop_task.cancel()
@@ -51,24 +57,37 @@ async def start_system(
     broadcaster: Broadcaster = Depends(get_broadcaster),
     forMs: int | None = Query(default=None),
 ) -> SystemActionResponse:
-    _cancel_timer(relay)
-    success = await relay.start()
-    if success and forMs and forMs > 0:
-        delay = min(forMs, 24 * 3600 * 1000) / 1000
-        loop = asyncio.get_running_loop()
-        relay.stop_at = loop.time() + delay
+    async with _drive_lock:
+        success = await relay.start()
+        # change the deadline only if the start worked: a failed start must not remove the auto-stop
+        # of a drum that is still turning
+        if success:
+            _cancel_timer(relay)
+            if forMs and forMs > 0:
+                delay = min(forMs, 24 * 3600 * 1000) / 1000
+                loop = asyncio.get_running_loop()
+                relay.stop_at = loop.time() + delay
 
-        async def timed_stop() -> None:
-            await asyncio.sleep(delay)
-            relay.stop_task = None
-            relay.stop_at = None
-            if await relay.stop():
-                await set_system_active(db, False)
-                await broadcaster.broadcast(_frame(await get_system_state(db), relay))
-                log.info("Timed run finished, drum stopped")
+                async def timed_stop() -> None:
+                    await asyncio.sleep(delay)
+                    me = asyncio.current_task()
+                    while True:
+                        async with _drive_lock:
+                            if relay.stop_task is not me:
+                                return  # a newer start or stop replaced this deadline
+                            if await relay.stop():
+                                relay.stop_task = None
+                                relay.stop_at = None
+                                await set_system_active(db, False)
+                                await broadcaster.broadcast(_frame(await get_system_state(db), relay))
+                                log.info("Timed run finished, drum stopped")
+                                return
+                        # keep trying: the drum must not run on forever
+                        log.warning("Timed stop not confirmed by the relay, retrying in %.0f s", STOP_RETRY_S)
+                        await asyncio.sleep(STOP_RETRY_S)
 
-        relay.stop_task = loop.create_task(timed_stop())
-    await set_system_active(db, True)
+                relay.stop_task = loop.create_task(timed_stop())
+            await set_system_active(db, True)
     state = await get_system_state(db)
     await broadcaster.broadcast(_frame(state, relay))
     log.info("System started%s", f" for {forMs} ms" if forMs else "")
@@ -81,9 +100,11 @@ async def stop_system(
     relay: RelayController = Depends(get_relay),
     broadcaster: Broadcaster = Depends(get_broadcaster),
 ) -> SystemActionResponse:
-    _cancel_timer(relay)
-    success = await relay.stop()
-    await set_system_active(db, False)
+    async with _drive_lock:
+        success = await relay.stop()
+        if success:
+            _cancel_timer(relay)
+            await set_system_active(db, False)
     state = await get_system_state(db)
     await broadcaster.broadcast(_frame(state, relay))
     log.info("System stopped")

@@ -10,7 +10,7 @@ number recorded yet. Fill them in when you check the hardware.
 | # | Component | Qty | Used for | Notes |
 |---|---|---|---|---|
 | 1 | ESP32 DevKit (ESP32-WROOM-32 / ESP32-D0WD, CP2102 USB) | 1 | **Tumbler controller** ("DAVA-Tumbler") | Runs `firmware/`. Bluetooth name `DAVA-Tumbler`. |
-| 2 | ESP32 DevKit (ESP32-D0WD-V3, CP2102 USB) | 1 | **Sensor board** ("DAVA-Sensors") | Reads temperature, pH and (optional) Hall. Sends over Bluetooth. Its sketch (`dava_sensors.ino`) is not in this repo yet. |
+| 2 | ESP32 DevKit (ESP32-D0WD-V3, CP2102 USB) | 1 | **Sensor board** ("DAVA-Sensors") | Reads temperature, pH and (optional) Hall. Sends over Bluetooth. Sketch: [`sensor-firmware/dava_sensors`](../sensor-firmware/README.md). |
 | 3 | Cytron **MD20A** motor driver | 1 | Drives the drum motor | 6–30 V, 20 A. PWM + DIR inputs, 3.3 V logic OK. The MD13S also works. |
 | 4 | 24 V DC gearmotor **(confirm model)** | 1 | Turns the drum | |
 | 5 | 24 V DC power supply, **≥10 A** **(confirm model)** | 1 | Motor power | Must handle the motor's start-up surge. |

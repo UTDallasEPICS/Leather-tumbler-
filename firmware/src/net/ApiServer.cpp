@@ -139,13 +139,28 @@ void ApiServer::loop() {
   ws_.cleanupClients();
   // A timed start (a recipe step's countdown) ends here even if no app is connected any more.
   uint32_t at = stopAtMs_;
-  if (at != 0 && (int32_t)(millis() - at) >= 0) {
-    stopAtMs_ = 0;
-    if (c_.hw.drive->stop()) {
+  if (at == 0 || (int32_t)(millis() - at) < 0) return;
+  bool stopped = false;
+  {
+    Guard g(driveMu_);
+    // re-check under the lock: a start may have just set a new deadline (or a stop cleared it)
+    at = stopAtMs_;
+    if (at == 0 || (int32_t)(millis() - at) < 0) return;
+    stopped = c_.hw.drive->stop();
+    if (stopped) {
+      stopAtMs_ = 0;
       c_.state.setActive(false);
-      broadcastState();
-      LOG("api: timed run finished, drum stopped");
+    } else {
+      // keep a deadline so the drum can't run on forever: try again shortly
+      uint32_t retry = millis() + kStopRetryMs;
+      stopAtMs_ = retry == 0 ? 1 : retry;
     }
+  }
+  if (stopped) {
+    broadcastState();
+    LOG("api: timed run finished, drum stopped");
+  } else {
+    LOG("api: timed stop not confirmed by the drive, retrying in %u ms", (unsigned)kStopRetryMs);
   }
 }
 
@@ -161,15 +176,24 @@ void ApiServer::handleDrive(AsyncWebServerRequest* req, bool on) {
     long v = req->getParam("forMs")->value().toInt();
     if (v > 0) forMs = (uint32_t)min(v, 24L * 3600L * 1000L);
   }
-  stopAtMs_ = 0;
-  bool ok = on ? c_.hw.drive->start() : c_.hw.drive->stop();
-  if (ok && forMs > 0) {
-    uint32_t at = millis() + forMs;
-    stopAtMs_ = at == 0 ? 1 : at;
+  bool ok;
+  {
+    Guard g(driveMu_);
+    ok = on ? c_.hw.drive->start() : c_.hw.drive->stop();
+    // Change the deadline only when the command worked: a failed start or stop must not remove
+    // the auto-stop of a drum that is still turning.
+    if (ok) {
+      if (on && forMs > 0) {
+        uint32_t at = millis() + forMs;
+        stopAtMs_ = at == 0 ? 1 : at;
+      } else {
+        stopAtMs_ = 0;
+      }
+      // Only record what actually happened: if the drive didn't confirm, the app sees success=false
+      // and (if enabled) falls back to switching the Shelly directly.
+      c_.state.setActive(on);
+    }
   }
-  // Only record what actually happened: if the drive didn't confirm, the app sees success=false
-  // and (if enabled) falls back to switching the Shelly directly.
-  if (ok) c_.state.setActive(on);
 
   JsonDocument doc;
   doc["success"] = ok;

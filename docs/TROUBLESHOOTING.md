@@ -49,6 +49,7 @@ For the ESP32's own log, connect USB and run `~/.platformio-venv/bin/pio device 
 | Direction control does nothing | DIR wire not on GPIO25 | On the MD20A, the **MA/MB** LEDs show direction. Check DIR → GPIO25. |
 | Motor keeps running when the ESP32 is erased/unflashed | PWM and DIR wires swapped, or input floating | Re-check wiring against the [components list](COMPONENTS.md#wiring). Add a pull-down on PWM so the motor stays off while the board boots. |
 | Motor twitches at power-up | ESP32 pins float during boot | Pull-down resistor (10 kΩ) from PWM to GND. |
+| Recipe step is counting down but the drum won't start | An emergency stop (heat/pH limit) is latched, or you stopped it by hand | Check the readings, then press **Start**. Steps never restart the drum by themselves after an emergency stop. |
 | Drum stops on its own mid-step | Step timer ended (`forMs` auto-stop), or the heat/pH limit was hit | Expected. Check the step timer and **Configure** limits. |
 | ESP32 resets when the motor starts | Supply sag / noise on shared ground | Use a separate supply for the motor and a good common ground. Make sure the PSU is rated for the start-up surge (≥10 A for the 24 V gearmotor). |
 

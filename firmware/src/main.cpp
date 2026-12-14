@@ -96,8 +96,13 @@ void setup() {
     cfg.clearWifi();
   }
 
+  // Bluetooth-only only if Bluetooth really came up; otherwise fall back to the hotspot / Wi-Fi /
+  // setup portal so the board can still be reached without a USB cable.
+  const bool btOnly = btUp && cfg.btOnly;
+  if (cfg.btOnly && !btUp) LOG("Bluetooth failed to start: ignoring Bluetooth-only, using Wi-Fi");
+
   bool networkUp = false;
-  if (cfg.bluetooth && cfg.btOnly) networkUp = wifi.startIdle();
+  if (btOnly) networkUp = wifi.startIdle();
   else if (cfg.hotspot) networkUp = wifi.startHotspot(cfg);
   else if (cfg.hasNetwork()) networkUp = wifi.connectStation(cfg);
   if (!networkUp) {
@@ -106,7 +111,7 @@ void setup() {
   }
 
   clk.begin(cfg.timezone);
-  if (!cfg.btOnly) wifi.startMdns(cfg);
+  if (!btOnly) wifi.startMdns(cfg);
 
   // A controller that reboots mid-run must not leave a networked relay switched on.
   hw.drive->stop();
@@ -127,7 +132,7 @@ void setup() {
     btBridge.push(f);
   });
 
-  if (cfg.btOnly) LOG("ready: Bluetooth only, as '%s'", cfg.btName.c_str());
+  if (btOnly) LOG("ready: Bluetooth only, as '%s'", cfg.btName.c_str());
   else LOG("ready: http://%s:%u", deviceIp().c_str(), (unsigned)cfg.port);
   LOG("heap: %u free, largest block %u", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
 }
